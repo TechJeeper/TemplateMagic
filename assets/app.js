@@ -33,6 +33,7 @@
             wandType: 'edge', // 'color' | 'edge'
             wandColorTolerance: 60,
             wandEdgeTolerance: 8.0,
+            tracePadding: 0,
             noiseReduction: 2.5,
             minHoleArea: 1000,
 
@@ -40,6 +41,7 @@
             fillImageDataUrl: null,
             fillMode: 'pattern', // 'pattern' | 'single'
             fillScale: 1,
+            fillRotation: 0,
             fillOffsetX: 0,
             fillOffsetY: 0
         };
@@ -80,6 +82,7 @@
             inpSnapRadius: document.getElementById('inp-snapRadius'), valSnapRadius: document.getElementById('val-snapRadius'),
             inpColorTol: document.getElementById('inp-colorTol'), valColorTol: document.getElementById('val-colorTol'),
             inpEdgeTol: document.getElementById('inp-edgeTol'), valEdgeTol: document.getElementById('val-edgeTol'),
+            inpTracePadding: document.getElementById('inp-tracePadding'), valTracePadding: document.getElementById('val-tracePadding'),
             inpNoise: document.getElementById('inp-noise'), valNoise: document.getElementById('val-noise'),
             inpMinHole: document.getElementById('inp-minHole'), valMinHole: document.getElementById('val-minHole'),
             
@@ -91,6 +94,7 @@
             btnFillSingle: document.getElementById('btn-fill-single'),
             btnFillPattern: document.getElementById('btn-fill-pattern'),
             inpFillScale: document.getElementById('inp-fillScale'), valFillScale: document.getElementById('val-fillScale'),
+            inpFillRotation: document.getElementById('inp-fillRotation'), valFillRotation: document.getElementById('val-fillRotation'),
             inpFillOffsetX: document.getElementById('inp-fillOffsetX'), valFillOffsetX: document.getElementById('val-fillOffsetX'),
             inpFillOffsetY: document.getElementById('inp-fillOffsetY'), valFillOffsetY: document.getElementById('val-fillOffsetY'),
             
@@ -173,6 +177,63 @@
                 if (cx < w - 1 && !mask[cy * w + cx + 1] && match(cx + 1, cy)) { mask[cy * w + cx + 1] = 1; stack[stackPtr++] = cx + 1; stack[stackPtr++] = cy; }
             }
             return mask;
+        };
+
+        const applyPaddingToMask = (mask, w, h, padding) => {
+            if (!padding || padding === 0) return mask;
+            let currentMask = new Uint8Array(mask);
+            const steps = Math.abs(padding);
+            const isDilation = padding > 0;
+
+            for (let s = 0; s < steps; s++) {
+                const nextMask = new Uint8Array(currentMask);
+                if (isDilation) {
+                    for (let y = 0; y < h; y++) {
+                        const yOffset = y * w;
+                        for (let x = 0; x < w; x++) {
+                            if (currentMask[yOffset + x] === 1) {
+                                nextMask[yOffset + x] = 1;
+                                if (x > 0) nextMask[yOffset + x - 1] = 1;
+                                if (x < w - 1) nextMask[yOffset + x + 1] = 1;
+                                if (y > 0) {
+                                    const prevY = yOffset - w;
+                                    nextMask[prevY + x] = 1;
+                                    if (x > 0) nextMask[prevY + x - 1] = 1;
+                                    if (x < w - 1) nextMask[prevY + x + 1] = 1;
+                                }
+                                if (y < h - 1) {
+                                    const nextY = yOffset + w;
+                                    nextMask[nextY + x] = 1;
+                                    if (x > 0) nextMask[nextY + x - 1] = 1;
+                                    if (x < w - 1) nextMask[nextY + x + 1] = 1;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    for (let y = 0; y < h; y++) {
+                        const yOffset = y * w;
+                        const prevY = (y - 1) * w;
+                        const nextY = (y + 1) * w;
+                        for (let x = 0; x < w; x++) {
+                            if (currentMask[yOffset + x] === 1) {
+                                const prevX = x - 1, nextX = x + 1;
+                                if (
+                                    x === 0 || x === w - 1 || y === 0 || y === h - 1 ||
+                                    currentMask[yOffset + prevX] === 0 || currentMask[yOffset + nextX] === 0 ||
+                                    currentMask[prevY + x] === 0 || currentMask[nextY + x] === 0 ||
+                                    currentMask[prevY + prevX] === 0 || currentMask[prevY + nextX] === 0 ||
+                                    currentMask[nextY + prevX] === 0 || currentMask[nextY + nextX] === 0
+                                ) {
+                                    nextMask[yOffset + x] = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+                currentMask = nextMask;
+            }
+            return currentMask;
         };
 
         const getMaskCoverage = (mask) => {
@@ -639,13 +700,23 @@ self.onmessage = function(e) {
                             pCanvas.height = Math.max(1, state.fillImageObj.height * state.fillScale);
                             pCanvas.getContext('2d').drawImage(state.fillImageObj, 0, 0, pCanvas.width, pCanvas.height);
                             const pattern = ctx.createPattern(pCanvas, 'repeat');
-                            pattern.setTransform(new DOMMatrix().translate(state.fillOffsetX, state.fillOffsetY));
+                            pattern.setTransform(new DOMMatrix().translate(state.fillOffsetX, state.fillOffsetY).rotate(state.fillRotation));
                             ctx.fillStyle = pattern;
                             ctx.fill('evenodd');
                         } else {
                             ctx.save();
                             ctx.clip('evenodd');
-                            ctx.drawImage(state.fillImageObj, state.fillOffsetX, state.fillOffsetY, Math.max(1, state.fillImageObj.width * state.fillScale), Math.max(1, state.fillImageObj.height * state.fillScale));
+                            const w = Math.max(1, state.fillImageObj.width * state.fillScale);
+                            const h = Math.max(1, state.fillImageObj.height * state.fillScale);
+                            if (state.fillRotation) {
+                                const cx = state.fillOffsetX + w / 2;
+                                const cy = state.fillOffsetY + h / 2;
+                                ctx.translate(cx, cy);
+                                ctx.rotate(state.fillRotation * Math.PI / 180);
+                                ctx.drawImage(state.fillImageObj, -w / 2, -h / 2, w, h);
+                            } else {
+                                ctx.drawImage(state.fillImageObj, state.fillOffsetX, state.fillOffsetY, w, h);
+                            }
                             ctx.restore();
                         }
                     } else {
@@ -809,9 +880,9 @@ self.onmessage = function(e) {
                 const img = new Image();
                 img.onload = () => {
                     state.fillImageObj = img;
-                    state.fillScale = 1; state.fillOffsetX = 0; state.fillOffsetY = 0;
-                    els.inpFillScale.value = 1; els.inpFillOffsetX.value = 0; els.inpFillOffsetY.value = 0;
-                    els.valFillScale.innerText = '1.00x'; els.valFillOffsetX.innerText = '0px'; els.valFillOffsetY.innerText = '0px';
+                    state.fillScale = 1; state.fillRotation = 0; state.fillOffsetX = 0; state.fillOffsetY = 0;
+                    els.inpFillScale.value = 1; els.inpFillRotation.value = 0; els.inpFillOffsetX.value = 0; els.inpFillOffsetY.value = 0;
+                    els.valFillScale.innerText = '1.00x'; els.valFillRotation.innerText = '0°'; els.valFillOffsetX.innerText = '0px'; els.valFillOffsetY.innerText = '0px';
                     updateUI();
                     e.target.value = ''; 
                 };
@@ -832,13 +903,29 @@ self.onmessage = function(e) {
         els.btnSnap.addEventListener('click', () => { state.autoSnap = !state.autoSnap; updateUI(); });
         
         // Standard inputs
+        let wandDebounceTimeout;
+        const triggerWandUpdateIfActive = () => {
+            if (!state.imageObj || !lastWandData) return;
+            if (wandDebounceTimeout) clearTimeout(wandDebounceTimeout);
+            wandDebounceTimeout = setTimeout(() => {
+                runWandTracing(lastWandData.clickX, lastWandData.clickY, true);
+            }, 80);
+        };
+
         els.inpSmooth.addEventListener('change', (e) => { state.smoothCurves = e.target.checked; updateUI(); });
         els.inpThreshold.addEventListener('input', (e) => { state.threshold = Number(e.target.value); els.valThreshold.innerText = e.target.value; });
         els.inpSnapRadius.addEventListener('input', (e) => { state.snapRadius = Number(e.target.value); els.valSnapRadius.innerText = e.target.value + 'px'; });
-        els.inpColorTol.addEventListener('input', (e) => { state.wandColorTolerance = Number(e.target.value); els.valColorTol.innerText = e.target.value; });
-        els.inpEdgeTol.addEventListener('input', (e) => { state.wandEdgeTolerance = Number(e.target.value); els.valEdgeTol.innerText = Number(e.target.value).toFixed(1); });
-        els.inpMinHole.addEventListener('input', (e) => { state.minHoleArea = Number(e.target.value); els.valMinHole.innerText = e.target.value; });
+        els.inpColorTol.addEventListener('input', (e) => { state.wandColorTolerance = Number(e.target.value); els.valColorTol.innerText = e.target.value; triggerWandUpdateIfActive(); });
+        els.inpEdgeTol.addEventListener('input', (e) => { state.wandEdgeTolerance = Number(e.target.value); els.valEdgeTol.innerText = Number(e.target.value).toFixed(1); triggerWandUpdateIfActive(); });
+        els.inpTracePadding.addEventListener('input', (e) => {
+            state.tracePadding = Number(e.target.value);
+            const val = Number(e.target.value);
+            els.valTracePadding.innerText = (val > 0 ? '+' : '') + val + 'px';
+            triggerWandUpdateIfActive();
+        });
+        els.inpMinHole.addEventListener('input', (e) => { state.minHoleArea = Number(e.target.value); els.valMinHole.innerText = e.target.value; triggerWandUpdateIfActive(); });
         els.inpFillScale.addEventListener('input', (e) => { state.fillScale = Number(e.target.value); els.valFillScale.innerText = Number(e.target.value).toFixed(2) + 'x'; renderCanvas(); });
+        els.inpFillRotation.addEventListener('input', (e) => { state.fillRotation = Number(e.target.value); els.valFillRotation.innerText = e.target.value + '°'; renderCanvas(); });
         els.inpFillOffsetX.addEventListener('input', (e) => { state.fillOffsetX = Number(e.target.value); els.valFillOffsetX.innerText = e.target.value + 'px'; renderCanvas(); });
         els.inpFillOffsetY.addEventListener('input', (e) => { state.fillOffsetY = Number(e.target.value); els.valFillOffsetY.innerText = e.target.value + 'px'; renderCanvas(); });
 
@@ -981,6 +1068,70 @@ self.onmessage = function(e) {
         els.canvasContainer.addEventListener('pointercancel', handleContainerPointerUp);
         els.canvasContainer.addEventListener('pointerleave', handleContainerPointerUp);
 
+        let lastWandData = null; // { clickX, clickY, pathsAddedCount }
+
+        const runWandTracing = (clickX, clickY, isUpdate = false) => {
+            if (!state.imageObj) return;
+
+            const tmpCanvas = document.createElement('canvas');
+            tmpCanvas.width = state.imageObj.width; tmpCanvas.height = state.imageObj.height;
+            const tmpCtx = tmpCanvas.getContext('2d');
+            if (state.wandType === 'color' && state.noiseReduction > 0) tmpCtx.filter = `blur(${state.noiseReduction}px)`;
+            tmpCtx.drawImage(state.imageObj, 0, 0);
+            
+            let mask;
+            if (state.wandType === 'color') {
+                mask = floodFillColor(tmpCtx.getImageData(0, 0, state.imageObj.width, state.imageObj.height), clickX, clickY, state.wandColorTolerance);
+            } else {
+                const seed = findNearestSeedForEdgeFill(
+                    state.edgeData,
+                    state.imageObj.width,
+                    state.imageObj.height,
+                    clickX,
+                    clickY,
+                    state.wandEdgeTolerance,
+                    Math.max(6, Math.floor(state.snapRadius))
+                );
+                mask = floodFillEdge(state.edgeData, state.imageObj.width, state.imageObj.height, seed.x, seed.y, state.wandEdgeTolerance);
+
+                if (getMaskCoverage(mask) > 0.92) {
+                    const stricterThreshold = Math.max(1, state.wandEdgeTolerance * 0.75);
+                    mask = floodFillEdge(state.edgeData, state.imageObj.width, state.imageObj.height, seed.x, seed.y, stricterThreshold);
+                }
+            }
+
+            if (state.tracePadding !== 0) {
+                mask = applyPaddingToMask(mask, state.imageObj.width, state.imageObj.height, state.tracePadding);
+            }
+
+            const allRawContours = getAllContours(mask, state.imageObj.width, state.imageObj.height, state.minHoleArea);
+
+            if (isUpdate && lastWandData && lastWandData.pathsAddedCount > 0) {
+                state.paths.splice(state.paths.length - lastWandData.pathsAddedCount, lastWandData.pathsAddedCount);
+            }
+
+            if (allRawContours.length > 0) {
+                const simplifyTol = Math.max(1.25, Math.min(3, Math.min(state.imageObj.width, state.imageObj.height) / 700));
+                const simplifiedPaths = allRawContours
+                    .map(contour => simplifyPoints(contour, simplifyTol))
+                    .filter(path => path.length >= 3);
+
+                const filteredNewPaths = simplifiedPaths.filter(path => !isLikelyDuplicatePath(path, state.paths));
+                if (filteredNewPaths.length > 0) {
+                    state.paths.push(...filteredNewPaths);
+                    lastWandData = { clickX, clickY, pathsAddedCount: filteredNewPaths.length };
+                } else if (isUpdate && lastWandData) {
+                    lastWandData = null;
+                }
+            } else if (isUpdate && lastWandData) {
+                lastWandData = null;
+            }
+
+            setLoading(false);
+            wandTimeoutId = null;
+            updateUI();
+        };
+
         els.mainCanvas.addEventListener('pointerdown', (e) => {
             if (!state.imageObj) return;
             // Only process primary mouse button; touch/pen doesn't have "buttons" in the same way.
@@ -996,46 +1147,7 @@ self.onmessage = function(e) {
                 if (isPinching) return;
                 setLoading(true);
                 wandTimeoutId = setTimeout(() => {
-                    const tmpCanvas = document.createElement('canvas');
-                    tmpCanvas.width = state.imageObj.width; tmpCanvas.height = state.imageObj.height;
-                    const tmpCtx = tmpCanvas.getContext('2d');
-                    if (state.wandType === 'color' && state.noiseReduction > 0) tmpCtx.filter = `blur(${state.noiseReduction}px)`;
-                    tmpCtx.drawImage(state.imageObj, 0, 0);
-                    
-                    let mask;
-                    if (state.wandType === 'color') {
-                        mask = floodFillColor(tmpCtx.getImageData(0, 0, state.imageObj.width, state.imageObj.height), coords.x, coords.y, state.wandColorTolerance);
-                    } else {
-                        const seed = findNearestSeedForEdgeFill(
-                            state.edgeData,
-                            state.imageObj.width,
-                            state.imageObj.height,
-                            coords.x,
-                            coords.y,
-                            state.wandEdgeTolerance,
-                            Math.max(6, Math.floor(state.snapRadius))
-                        );
-                        mask = floodFillEdge(state.edgeData, state.imageObj.width, state.imageObj.height, seed.x, seed.y, state.wandEdgeTolerance);
-
-                        // If edge flood leaks almost the whole image, retry with a stricter threshold.
-                        if (getMaskCoverage(mask) > 0.92) {
-                            const stricterThreshold = Math.max(1, state.wandEdgeTolerance * 0.75);
-                            mask = floodFillEdge(state.edgeData, state.imageObj.width, state.imageObj.height, seed.x, seed.y, stricterThreshold);
-                        }
-                    }
-                    
-                    const allRawContours = getAllContours(mask, state.imageObj.width, state.imageObj.height, state.minHoleArea);
-                    if (allRawContours.length > 0) {
-                        const simplifyTol = Math.max(1.25, Math.min(3, Math.min(state.imageObj.width, state.imageObj.height) / 700));
-                        const simplifiedPaths = allRawContours
-                            .map(contour => simplifyPoints(contour, simplifyTol))
-                            .filter(path => path.length >= 3)
-                            .filter(path => !isLikelyDuplicatePath(path, state.paths));
-                        state.paths.push(...simplifiedPaths);
-                    }
-                    setLoading(false);
-                    wandTimeoutId = null;
-                    updateUI();
+                    runWandTracing(coords.x, coords.y, false);
                 }, 50);
                 return;
             }
@@ -1093,8 +1205,8 @@ self.onmessage = function(e) {
         });
 
         // Keybindings & Clear
-        const doUndo = () => { if (state.points.length > 0) state.points.pop(); else if (state.paths.length > 0) state.paths.pop(); updateUI(); };
-        const doClear = () => { state.points = []; state.paths = []; updateUI(); };
+        const doUndo = () => { if (state.points.length > 0) state.points.pop(); else if (state.paths.length > 0) state.paths.pop(); lastWandData = null; updateUI(); };
+        const doClear = () => { state.points = []; state.paths = []; lastWandData = null; updateUI(); };
         els.btnUndo.addEventListener('click', doUndo);
         els.btnClear.addEventListener('click', doClear);
 
@@ -1198,10 +1310,19 @@ self.onmessage = function(e) {
                 if (textureDataUrl) {
                     if (state.fillMode === 'pattern') {
                         const pWidth = state.fillImageObj.width * state.fillScale * sx, pHeight = state.fillImageObj.height * state.fillScale * sy;
-                        svgContent = `<defs><pattern id="fill-pattern" patternUnits="userSpaceOnUse" width="${formatSvgNumber(pWidth)}" height="${formatSvgNumber(pHeight)}" patternTransform="translate(${formatSvgNumber(state.fillOffsetX * sx)}, ${formatSvgNumber(state.fillOffsetY * sy)})"><image href="${textureDataUrl}" x="0" y="0" width="${formatSvgNumber(pWidth)}" height="${formatSvgNumber(pHeight)}" /></pattern></defs><path d="${svgPath}" fill="url(#fill-pattern)" fill-rule="evenodd" stroke="none" />`;
+                        const patternTransform = `translate(${formatSvgNumber(state.fillOffsetX * sx)}, ${formatSvgNumber(state.fillOffsetY * sy)})${state.fillRotation ? ` rotate(${formatSvgNumber(state.fillRotation)})` : ''}`;
+                        svgContent = `<defs><pattern id="fill-pattern" patternUnits="userSpaceOnUse" width="${formatSvgNumber(pWidth)}" height="${formatSvgNumber(pHeight)}" patternTransform="${patternTransform}"><image href="${textureDataUrl}" x="0" y="0" width="${formatSvgNumber(pWidth)}" height="${formatSvgNumber(pHeight)}" /></pattern></defs><path d="${svgPath}" fill="url(#fill-pattern)" fill-rule="evenodd" stroke="none" />`;
                     } else {
                         const imgWidth = state.fillImageObj.width * state.fillScale * sx, imgHeight = state.fillImageObj.height * state.fillScale * sy;
-                        svgContent = `<defs><clipPath id="shape-clip"><path d="${svgPath}" clip-rule="evenodd" /></clipPath></defs><image href="${textureDataUrl}" x="${formatSvgNumber(state.fillOffsetX * sx)}" y="${formatSvgNumber(state.fillOffsetY * sy)}" width="${formatSvgNumber(imgWidth)}" height="${formatSvgNumber(imgHeight)}" clip-path="url(#shape-clip)" />`;
+                        const imgX = state.fillOffsetX * sx;
+                        const imgY = state.fillOffsetY * sy;
+                        let transformAttr = '';
+                        if (state.fillRotation) {
+                            const cx = imgX + imgWidth / 2;
+                            const cy = imgY + imgHeight / 2;
+                            transformAttr = ` transform="rotate(${formatSvgNumber(state.fillRotation)}, ${formatSvgNumber(cx)}, ${formatSvgNumber(cy)})"`;
+                        }
+                        svgContent = `<defs><clipPath id="shape-clip"><path d="${svgPath}" clip-rule="evenodd" /></clipPath></defs><image href="${textureDataUrl}" x="${formatSvgNumber(imgX)}" y="${formatSvgNumber(imgY)}" width="${formatSvgNumber(imgWidth)}" height="${formatSvgNumber(imgHeight)}"${transformAttr} clip-path="url(#shape-clip)" />`;
                     }
                 } else {
                     svgContent = `  <path d="${svgPath}" fill="black" fill-rule="evenodd" stroke="none" />`;
@@ -1281,19 +1402,25 @@ self.onmessage = function(e) {
                     enableHighQualitySmoothing(pCtx);
                     pCtx.drawImage(state.fillImageObj, 0, 0, pCanvas.width, pCanvas.height);
                     const pattern = eCtx.createPattern(pCanvas, 'repeat');
-                    pattern.setTransform(new DOMMatrix().translate(state.fillOffsetX * sx * ex, state.fillOffsetY * sy * ey));
+                    pattern.setTransform(new DOMMatrix().translate(state.fillOffsetX * sx * ex, state.fillOffsetY * sy * ey).rotate(state.fillRotation));
                     eCtx.fillStyle = pattern; 
                     eCtx.fill('evenodd');
                 } else {
                     eCtx.save(); 
                     eCtx.clip('evenodd');
-                    eCtx.drawImage(
-                        state.fillImageObj,
-                        state.fillOffsetX * sx * ex,
-                        state.fillOffsetY * sy * ey,
-                        Math.max(1, Math.round(state.fillImageObj.width * state.fillScale * sx * ex)),
-                        Math.max(1, Math.round(state.fillImageObj.height * state.fillScale * sy * ey))
-                    );
+                    const imgW = Math.max(1, Math.round(state.fillImageObj.width * state.fillScale * sx * ex));
+                    const imgH = Math.max(1, Math.round(state.fillImageObj.height * state.fillScale * sy * ey));
+                    const imgX = state.fillOffsetX * sx * ex;
+                    const imgY = state.fillOffsetY * sy * ey;
+                    if (state.fillRotation) {
+                        const cx = imgX + imgW / 2;
+                        const cy = imgY + imgH / 2;
+                        eCtx.translate(cx, cy);
+                        eCtx.rotate(state.fillRotation * Math.PI / 180);
+                        eCtx.drawImage(state.fillImageObj, -imgW / 2, -imgH / 2, imgW, imgH);
+                    } else {
+                        eCtx.drawImage(state.fillImageObj, imgX, imgY, imgW, imgH);
+                    }
                     eCtx.restore();
                 }
             } else {
