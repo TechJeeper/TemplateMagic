@@ -1327,7 +1327,7 @@ self.onmessage = function(e) {
                 } else {
                     svgContent = `  <path d="${svgPath}" fill="black" fill-rule="evenodd" stroke="none" />`;
                 }
-                return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${formatSvgNumber(outputW)} ${formatSvgNumber(outputH)}" width="${formatSvgNumber(outputW)}" height="${formatSvgNumber(outputH)}"><rect width="100%" height="100%" fill="white" />${svgContent}</svg>`;
+                return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${formatSvgNumber(outputW)} ${formatSvgNumber(outputH)}" width="${formatSvgNumber(outputW)}" height="${formatSvgNumber(outputH)}">${svgContent}</svg>`;
             };
 
             let blob = svgBlobFromString(buildSvg());
